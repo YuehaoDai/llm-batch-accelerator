@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -195,7 +196,8 @@ def test_renderers_never_round_incomplete_batch_to_100_percent_and_show_radar() 
     html_out = render_audit_html(report)
 
     for text in (plain, rich_out, md, html_out):
-        normalized = " ".join(html.unescape(text).split())
+        no_ansi = re.sub(r"\x1b\[[0-9;]*m", "", text)
+        normalized = " ".join(html.unescape(no_ansi).split())
         assert "4999/5000 (99.98%)" in normalized
         assert "4999/5000 (100.0%)" not in normalized
         assert "capped by --limit 200" in normalized
