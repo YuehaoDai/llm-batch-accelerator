@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -28,9 +30,9 @@ def test_cli_help_lists_subcommands() -> None:
         assert cmd in result.stdout
 
 
-def test_milestone2_placeholders_exit_nonzero() -> None:
+def test_status_on_empty_store_succeeds(tmp_path: Path) -> None:
     runner = CliRunner()
-    for cmd in ("run", "status", "resume", "cancel", "export"):
-        result = runner.invoke(app, [cmd])
-        assert result.exit_code == 1
-        assert "Milestone 2" in result.output
+    db = tmp_path / "empty.db"
+    result = runner.invoke(app, ["status", "--store", f"sqlite:///{db}"])
+    assert result.exit_code == 0
+    assert "No runs found" in result.stdout

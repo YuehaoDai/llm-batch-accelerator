@@ -1,10 +1,13 @@
-"""Provider adapter protocol and typed error hierarchy."""
+"""Provider adapter protocols, sync response model, and typed error hierarchy."""
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
+
+from pydantic import BaseModel
 
 from llm_batch_accelerator.models.events import RemoteBatchInfo
+from llm_batch_accelerator.models.requests import ErrorDetail, TokenUsage
 
 
 class ProviderError(Exception):
@@ -31,9 +34,19 @@ class ProviderAPIError(ProviderError):
         self.status_code = status_code
 
 
+class SyncResponse(BaseModel):
+    """Normalized response from a real-time synchronous fallback API call."""
+
+    status_code: int
+    body: dict[str, Any] | None = None
+    error: ErrorDetail | None = None
+    usage: TokenUsage | None = None
+    retry_after: float | None = None
+
+
 @runtime_checkable
 class ProviderBatchAdapter(Protocol):
-    """Minimal read/control contract shared across LLM Batch API providers."""
+    """Minimal read-only contract shared across LLM Batch API providers."""
 
     provider_name: str
 
@@ -61,4 +74,43 @@ class ProviderBatchAdapter(Protocol):
 
     async def aclose(self) -> None:
         """Release underlying HTTP resources."""
+        ...
+
+
+@runtime_checkable
+class ExecutionBatchAdapter(ProviderBatchAdapter, Protocol):
+    """Full read/write/sync contract required by the BatchAccelerator execution engine."""
+
+    async def upload_batch_file(
+        self,
+        content: bytes,
+        *,
+        filename: str = "batch_input.jsonl",
+    ) -> str:
+        """Upload a JSONL input file and return the provider file ID."""
+        ...
+
+    async def create_batch(
+        self,
+        *,
+        input_file_id: str,
+        endpoint: str,
+        metadata: dict[str, str] | None = None,
+        completion_window: str = "24h",
+    ) -> RemoteBatchInfo:
+        """Create a remote batch job (must NOT blindly auto-retry on timeout)."""
+        ...
+
+    async def cancel_batch(self, batch_id: str) -> RemoteBatchInfo:
+        """Request cancellation of an in-flight remote batch."""
+        ...
+
+    async def execute_sync_request(
+        self,
+        *,
+        endpoint: str,
+        body: dict[str, Any],
+        method: str = "POST",
+    ) -> SyncResponse:
+        """Execute one real-time request without hidden retries."""
         ...

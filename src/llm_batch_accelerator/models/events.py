@@ -7,6 +7,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from llm_batch_accelerator.models.requests import BatchItemResult
+from llm_batch_accelerator.models.state import RunState
+
 
 class BatchRequestCounts(BaseModel):
     """Per-batch request progress counts reported by the provider."""
@@ -150,3 +153,64 @@ class AuditReport(BaseModel):
     archive_samples: list[ArchiveInspectionSample] = Field(default_factory=list)
     worst_batches: list[AuditBatchSummary] = Field(default_factory=list)
     raw_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class EngineEvent(BaseModel):
+    """Structured event emitted during enqueue, tick, tail-cut, sync, and reconciliation."""
+
+    event_id: int | None = None
+    run_id: str
+    event_type: str
+    message: str
+    provider_batch_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ProgressCounts(BaseModel):
+    """Snapshot of run-level item counts across states and result sources."""
+
+    total: int = 0
+    completed: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    in_flight: int = 0
+    pending: int = 0
+    cached_hits: int = 0
+    adopted_hits: int = 0
+    sync_completed: int = 0
+    batch_completed: int = 0
+
+
+class TickResult(BaseModel):
+    """Result of one stateless engine tick() step."""
+
+    run_id: str
+    state: RunState
+    counts: ProgressCounts
+    next_poll_after_seconds: float = 5.0
+    events: list[EngineEvent] = Field(default_factory=list)
+
+
+class CollectPage(BaseModel):
+    """Cursor-paginated batch of completed/failed/cancelled item results."""
+
+    run_id: str
+    items: list[BatchItemResult] = Field(default_factory=list)
+    next_cursor: int | None = None
+    has_more: bool = False
+
+
+class RunReport(BaseModel):
+    """Final summary returned by BatchAccelerator.run()."""
+
+    run_id: str
+    provider: str
+    state: RunState
+    counts: ProgressCounts
+    duration_seconds: float
+    batch_waves: int = 0
+    tail_cuts: int = 0
+    results: list[BatchItemResult] = Field(default_factory=list)
+    events: list[EngineEvent] = Field(default_factory=list)
+    summary: dict[str, Any] = Field(default_factory=dict)

@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TailCutMode = Literal["off", "shadow", "active"]
+ReuseMode = Literal["off", "completed", "inflight"]
 
 _PERCENT_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)%$")
 _USD_RE = re.compile(r"^\$([0-9]+(?:\.[0-9]+)?)$")
@@ -211,3 +212,25 @@ class SyncBudget(BaseModel):
         raise ValueError(
             f"Invalid sync budget spec {spec!r}. Expected formats like '1%', '0', '$5', or '250req'."
         )
+
+
+class PackagingPolicy(BaseModel):
+    """Batch packing ceilings and linger controls."""
+
+    max_requests_per_batch: int = Field(default=5000, ge=1)
+    max_bytes_per_batch: int = Field(default=90 * 1024 * 1024, ge=1024)
+    max_estimated_tokens_per_batch: int = Field(default=1_800_000, ge=1)
+    cold_linger_seconds: float = Field(default=0.0, ge=0.0)
+    steady_linger_seconds: float = Field(default=0.0, ge=0.0)
+    max_in_flight_batches: int = Field(default=8, ge=1)
+
+
+class RetryPolicy(BaseModel):
+    """Item retry, cancellation grace, sync concurrency, and poll interval rules."""
+
+    max_item_attempts: int = Field(default=4, ge=1)
+    cancelling_grace_seconds: float = Field(default=30.0, ge=0.0)
+    sync_concurrency: int = Field(default=8, ge=1)
+    sync_429_cooldown_seconds: float = Field(default=30.0, ge=0.0)
+    poll_interval_min_seconds: float = Field(default=5.0, ge=0.0)
+    poll_interval_max_seconds: float = Field(default=60.0, ge=0.0)
