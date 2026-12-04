@@ -5,6 +5,13 @@ All notable changes to `llm-batch-accelerator` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-04
+
+### Added
+- `lba audit --share` / `--format share` shareable terminal card renderer for sanitized audit summaries.
+- `docs/assets/tail-cut-comparison.svg` visual diagram in documentation.
+- Production examples: `examples/airflow_tick_dag.py` and `examples/eval_pipeline.py`.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

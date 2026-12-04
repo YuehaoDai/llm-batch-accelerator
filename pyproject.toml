@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "llm-batch-accelerator"
-version = "0.1.0"
+version = "0.1.1"
 description = "Half the price, none of the 24-hour tail: production LLM Batch API accelerator with adaptive tail-cutting, hybrid real-time fallback, crash-safe reconciliation, and deterministic reuse."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -24,7 +24,7 @@ from llm_batch_accelerator.models.requests import (
     load_requests_jsonl,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "AuditReport",

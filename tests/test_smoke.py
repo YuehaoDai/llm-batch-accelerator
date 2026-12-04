@@ -12,14 +12,14 @@ from llm_batch_accelerator.cli import app, main
 
 
 def test_version() -> None:
-    assert __version__ == "0.1.0"
+    assert __version__ == "0.1.1"
 
 
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
     exit_code = main(["--version"])
     assert exit_code == 0
     captured = capsys.readouterr()
-    assert "0.1.0" in captured.out
+    assert "0.1.1" in captured.out
 
 
 def test_cli_help_lists_subcommands() -> None:
