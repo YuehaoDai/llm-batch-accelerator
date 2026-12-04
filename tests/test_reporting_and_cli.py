@@ -21,6 +21,7 @@ from llm_batch_accelerator.models.events import (
 from llm_batch_accelerator.reporting import (
     render_audit_html,
     render_audit_markdown,
+    render_audit_share_card,
     render_audit_terminal,
 )
 
@@ -146,6 +147,21 @@ def test_cli_audit_json_and_out_file(
     no_tui_res = runner.invoke(app, ["audit", "--no-tui"])
     assert no_tui_res.exit_code == 0
     assert "Batch Audit (openai)" in no_tui_res.stdout
+
+    share_res = runner.invoke(app, ["audit", "--share"])
+    assert share_res.exit_code == 0
+    assert "OPENAI Batch Tail Audit" in share_res.stdout
+    assert "batch_cli_1" not in share_res.stdout
+    assert "/v1/chat/completions" not in share_res.stdout
+
+
+def test_share_card_redacts_batch_ids_and_endpoints() -> None:
+    report = _sample_report()
+    card = render_audit_share_card(report)
+    assert "OPENAI Batch Tail Audit" in card
+    assert "uvx llm-batch-accelerator audit --days 30 --share" in card
+    assert "batch_<xss>" not in card
+    assert "/v1/chat/completions" not in card
 
 
 def test_renderers_never_round_incomplete_batch_to_100_percent_and_show_radar() -> None:

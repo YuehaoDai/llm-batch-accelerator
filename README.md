@@ -1,5 +1,6 @@
 # llm-batch-accelerator
 
+[![PyPI version](https://img.shields.io/pypi/v/llm-batch-accelerator.svg)](https://pypi.org/project/llm-batch-accelerator/)
 [![CI](https://github.com/YuehaoDai/llm-batch-accelerator/actions/workflows/ci.yml/badge.svg)](https://github.com/YuehaoDai/llm-batch-accelerator/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -8,6 +9,8 @@
 **Half the price. None of the 24-hour tail.**
 
 `llm-batch-accelerator` (`lba`) is an open-source accelerator and reliability engine for LLM Batch APIs (OpenAI first, with Anthropic and Gemini adapters planned). It preserves the 50% batch discount while eliminating multi-hour straggler lock-in, broken partial-archive recovery, and duplicate billing across restarts.
+
+![Native Batch vs llm-batch-accelerator](docs/assets/tail-cut-comparison.svg)
 
 ---
 
@@ -32,7 +35,7 @@ Native LLM Batch APIs cut token spend by 50%, but running large workloads in pro
 Zero code changes, strictly read-only (`GET /v1/batches` only):
 
 ```bash
-OPENAI_API_KEY="sk-..." uvx llm-batch-accelerator audit --days 30 --limit 1000 --inspect-archives 5
+OPENAI_API_KEY="sk-..." uvx llm-batch-accelerator audit --days 30 --limit 1000 --inspect-archives 5 --share
 ```
 
 Example output (illustrative synthetic dataset):
@@ -56,6 +59,8 @@ Example output (illustrative synthetic dataset):
   batch_demo_002        expired      24.0h   4371/4375 (99.9%)           4   /v1/responses
   batch_demo_003        expired      24.0h   3585/3597 (99.7%)          12   /v1/responses
 ```
+
+Use `--share` to print a redacted summary card (no batch IDs or endpoints) you can safely paste into team Slack, GitHub Discussions, or X.
 
 ---
 
@@ -95,7 +100,7 @@ lba export batch-dec04 -o results.jsonl --output-format enriched
 
 ## Python Async SDK
 
-### Managed Mode
+### Managed Mode ([`examples/eval_pipeline.py`](examples/eval_pipeline.py))
 
 ```python
 import asyncio
@@ -122,7 +127,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### Step / Pulse Mode (Airflow, Temporal, K8s CronJobs)
+### Step / Pulse Mode ([`examples/airflow_tick_dag.py`](examples/airflow_tick_dag.py))
 
 ```python
 async with BatchAccelerator(store="sqlite:///.lba/state.db") as acc:

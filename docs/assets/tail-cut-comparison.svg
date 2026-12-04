@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" width="920" height="380" role="img" aria-label="Native LLM Batch API vs llm-batch-accelerator turnaround comparison">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ef4444"/>
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="920" height="380" rx="16" fill="url(#bgGrad)" stroke="#334155" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="46" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700">
+    Half the price. None of the 24-hour tail.
+  </text>
+  <text x="36" y="70" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">
+    Typical large-scale Batch API job (~5,000 requests): 99% finish quickly, while &lt;1% stragglers lock the batch until 24h expiry.
+  </text>
+
+  <!-- Track 1: Native Batch API -->
+  <rect x="36" y="96" width="848" height="106" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="56" y="124" fill="#fca5a5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="700">
+    Native Batch API (Passive Wait)
+  </text>
+  <text x="864" y="124" text-anchor="end" fill="#f87171" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600">
+    24.0h EXPIRED · Dirty partial archive
+  </text>
+
+  <!-- Progress bar Track 1 -->
+  <rect x="56" y="142" width="808" height="22" rx="6" fill="#0b1220"/>
+  <rect x="56" y="142" width="145" height="22" rx="6" fill="#38bdf8"/>
+  <rect x="197" y="142" width="667" height="22" rx="6" fill="url(#amberGrad)" opacity="0.88"/>
+  <text x="128" y="157" text-anchor="middle" fill="#082f49" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700">
+    99% done (~2-4h)
+  </text>
+  <text x="530" y="157" text-anchor="middle" fill="#fff7ed" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600">
+    Locked ~20h waiting on &lt;1% stragglers until 24h timeout
+  </text>
+  <text x="56" y="186" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12">
+    Risks: manual JSONL recovery · hidden 503s in error_file · duplicate billing on retries/restarts
+  </text>
+
+  <!-- Track 2: llm-batch-accelerator -->
+  <rect x="36" y="218" width="848" height="114" rx="12" fill="#0f292e" stroke="#14b8a6" stroke-width="1.5"/>
+  <text x="56" y="246" fill="#5eead4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="700">
+    llm-batch-accelerator (lba)
+  </text>
+  <text x="864" y="246" text-anchor="end" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">
+    2-3× faster · +&lt;1% sync cap · 0 double-billing
+  </text>
+
+  <!-- Progress bar Track 2 -->
+  <rect x="56" y="264" width="808" height="24" rx="6" fill="#0b1220"/>
+  <rect x="56" y="264" width="145" height="24" rx="6" fill="#38bdf8"/>
+  <rect x="197" y="264" width="66" height="24" rx="4" fill="url(#emeraldGrad)"/>
+  <line x1="201" y1="258" x2="201" y2="294" stroke="#f8fafc" stroke-width="2" stroke-dasharray="3 2"/>
+  <text x="205" y="256" fill="#e2e8f0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">
+    Tail-Cut + Reconcile
+  </text>
+  <text x="275" y="280" fill="#6ee7b7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700">
+    Bounded Sync finishes tail (&lt;1% extra spend) — Done!
+  </text>
+  <text x="56" y="312" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12">
+    3-tier stall detection · clean custom_id reconciliation · wire-hash cache + in-flight batch adoption
+  </text>
+
+  <!-- Footer -->
+  <text x="36" y="360" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">
+    $ uvx llm-batch-accelerator audit --days 30 --share
+  </text>
+  <text x="884" y="360" text-anchor="end" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12">
+    MIT Open Source · github.com/YuehaoDai/llm-batch-accelerator
+  </text>
+</svg>

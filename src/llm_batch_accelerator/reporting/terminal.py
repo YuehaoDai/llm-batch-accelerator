@@ -198,3 +198,51 @@ def render_audit_terminal(
     target_console.print("  lba run requests.jsonl -o results.jsonl --tail-cut active --sync-budget 1%")
 
     return buf.getvalue()
+
+
+def render_audit_share_card(report: AuditReport) -> str:
+    """Render a strictly redacted, copy-pasteable summary card with zero batch IDs or endpoints."""
+    proj = report.projection
+    span_str = (
+        f"{report.actual_coverage_hours:.1f}h"
+        if report.actual_coverage_hours is not None
+        else f"{report.lookback_days}d"
+    )
+    lines = [
+        f"### {report.provider.upper()} Batch Tail Audit ({report.total_batches:,} batches · {report.total_requests:,} requests · {span_str})",
+        "",
+        f"- **Expired**: {report.expired_batches_count} / {report.total_batches} ({fmt_pct(report.expired_rate)})"
+        + (
+            f" · median completion at 24h expiry: **{fmt_pct(report.expired_median_completion_ratio)}**"
+            if report.expired_median_completion_ratio is not None
+            else ""
+        ),
+        f"- **Straggler Wait Locked**: ~{report.estimated_locked_batch_hours:,.1f} batch-hours",
+    ]
+    if report.in_flight_tail_cut_candidates > 0 or report.cancelled_high_completion_count > 0:
+        lines.append(
+            f"- **Tail Radar**: {report.in_flight_tail_cut_candidates} in-flight tail-cut candidates · "
+            f"{report.cancelled_high_completion_count} cancelled at >=95%"
+        )
+    if report.small_slow_batches_count > 0:
+        lines.append(
+            f"- **Small-Batch Latency**: {report.small_slow_batches_count} batches (<=25 reqs) waited avg "
+            f"{fmt_hours(report.small_slow_avg_hours)}"
+        )
+    lines.extend(
+        [
+            (
+                f"- **Projected w/ Tail-Cut ({proj.policy_name})**: "
+                f"**{proj.estimated_speedup_low:.2f}×–{proj.estimated_speedup_high:.2f}× faster** · "
+                f"**{proj.estimated_straggler_hours_saved_low:,.1f}h–{proj.estimated_straggler_hours_saved_high:,.1f}h saved** · "
+                f"extra sync cost **+{proj.extra_sync_request_ratio * 100:.2f}%** (cap: {proj.sync_budget_spec})"
+            ),
+            "",
+            "Check your own account (read-only, zero code changes):",
+            "```bash",
+            "uvx llm-batch-accelerator audit --days 30 --share",
+            "```",
+            "https://github.com/YuehaoDai/llm-batch-accelerator",
+        ]
+    )
+    return "\n".join(lines) + "\n"

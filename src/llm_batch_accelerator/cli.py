@@ -29,6 +29,7 @@ from llm_batch_accelerator.providers.openai import OpenAIAdapter
 from llm_batch_accelerator.reporting import (
     render_audit_html,
     render_audit_markdown,
+    render_audit_share_card,
     render_audit_terminal,
 )
 from llm_batch_accelerator.storage.sqlite import SQLiteStateStore
@@ -254,12 +255,16 @@ def audit(
         bool,
         typer.Option("--no-tui", help="Disable Rich colors and box drawing in table output."),
     ] = False,
+    share: Annotated[
+        bool,
+        typer.Option("--share", help="Print a redacted summary card safe for sharing (no batch IDs or endpoints)."),
+    ] = False,
 ) -> None:
     """Read-only historical batch audit and Tail-Cut + Sync projection."""
     fmt = output_format.strip().lower()
-    if fmt not in {"table", "json", "markdown", "html"}:
+    if fmt not in {"table", "json", "markdown", "html", "share"}:
         typer.echo(
-            f"Error: Unknown --format {output_format!r}. Choose table, json, markdown, or html.",
+            f"Error: Unknown --format {output_format!r}. Choose table, json, markdown, html, or share.",
             err=True,
         )
         raise typer.Exit(code=1)
@@ -295,6 +300,16 @@ def audit(
     except (ValueError, TypeError, ProviderError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
+
+    if share or fmt == "share":
+        card = render_audit_share_card(report)
+        if out is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(card, encoding="utf-8")
+            typer.echo(f"Audit share card written to {out}")
+            return
+        typer.echo(card, nl=False)
+        return
 
     if out is not None:
         if fmt == "json":
