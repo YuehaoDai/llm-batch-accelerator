@@ -1,8 +1,15 @@
 # llm-batch-accelerator
 
+[![CI](https://github.com/YuehaoDai/llm-batch-accelerator/actions/workflows/ci.yml/badge.svg)](https://github.com/YuehaoDai/llm-batch-accelerator/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+
 **Half the price. None of the 24-hour tail.**
 
 `llm-batch-accelerator` (`lba`) is an open-source accelerator and reliability engine for LLM Batch APIs (OpenAI first, with Anthropic and Gemini adapters planned). It preserves the 50% batch discount while eliminating multi-hour straggler lock-in, broken partial-archive recovery, and duplicate billing across restarts.
+
+---
 
 ## Why It Exists
 
@@ -18,14 +25,60 @@ Native LLM Batch APIs cut token spend by 50%, but running large workloads in pro
 - **Zero Double-Billing & In-Flight Adoption**: Deterministic SHA-256 hashing over the canonical wire payload and provider contract enables cross-run caching, adoption of still-running batches, and intent-journaled submissions (`max_retries=0` on creation).
 - **Crash-Safe Dirty Archive Reconciliation**: Safely unpack and reconcile `completed`, `cancelled`, `expired`, and `failed` batch artifacts by `custom_id` before rescheduling only the verified unfinished delta.
 
+---
+
+## See Your Tail in 30 Seconds (`lba audit`)
+
+Zero code changes, strictly read-only (`GET /v1/batches` only):
+
+```bash
+OPENAI_API_KEY="sk-..." uvx llm-batch-accelerator audit --days 30 --limit 1000 --inspect-archives 5
+```
+
+Example output (illustrative synthetic dataset):
+
+```text
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│ OPENAI Batch Audit · Last 30 days (observed span: 72.4h) · 500 batches · 720,000 req │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+
+   Status Mix                      cancelled: 28, completed: 312, expired: 85, in_progress: 75
+   Turnaround                      P50: 11.2h   P90: 24.0h   P99: 24.0h   (slow >6h completed: 142)
+   Expired Tail                    85 expired (17.0%) · median completion: 99.5% · >=95% at expiry: 76 · locked wait: ~1088.0h
+   In-Flight Radar                 75 active (24 >=95% complete, 19 match tail-cut tiers now) · cancelled >=95%: 26
+   Small-Batch Sync                48 batches (<=25 reqs, 512 reqs) waited avg 9.4h — ideal for instant Sync
+   Projection (balanced · sync 1%) Avoidable expired: 79/85 · Est. speedup: 1.32× – 1.74× · Hours saved: 948.0h – 1738.0h · Sync tail: 740 reqs (+0.10%, within cap)
+
+                              Worst / Slowest Batches
+  Batch ID              Status    Duration           Completed   Remaining   Endpoint
+ ──────────────────────────────────────────────────────────────────────────────────────
+  batch_demo_001        expired      24.0h   4982/5000 (99.6%)          18   /v1/responses
+  batch_demo_002        expired      24.0h   4371/4375 (99.9%)           4   /v1/responses
+  batch_demo_003        expired      24.0h   3585/3597 (99.7%)          12   /v1/responses
+```
+
+---
+
+## Installation
+
+```bash
+# Run directly without installing
+uvx llm-batch-accelerator --help
+
+# Or install into a project / environment
+uv add llm-batch-accelerator
+# or: pip install llm-batch-accelerator
+```
+
+---
+
 ## Quickstart CLI
 
 ```bash
-# 1. Read-only audit of recent OpenAI batch history (quantify tail-cut speedup & sync impact)
-lba audit --days 30
-lba audit --days 30 --inspect-archives 5 --format html --out audit.html
+# 1. Read-only audit + exportable Markdown / single-file HTML report
+lba audit --days 30 --inspect-archives 5 --format html --out audit-report.html
 
-# 2. Run a standard OpenAI Batch JSONL workload with tail-cutting, 1% sync cap, and cross-run reuse
+# 2. Run a standard OpenAI Batch JSONL workload (tail-cut active, 1% sync cap, inflight reuse)
 lba run requests.jsonl -o results.jsonl --errors errors.jsonl --run-id batch-dec04
 
 # 3. Run simplified body-only JSONL by passing --endpoint explicitly
@@ -37,6 +90,8 @@ lba resume batch-dec04 -o results.jsonl
 lba cancel batch-dec04 --drain
 lba export batch-dec04 -o results.jsonl --output-format enriched
 ```
+
+---
 
 ## Python Async SDK
 
@@ -76,10 +131,15 @@ async with BatchAccelerator(store="sqlite:///.lba/state.db") as acc:
     page = acc.collect(run.run_id, after_cursor=None, limit=1000)
 ```
 
-## Local Development
+---
 
-```bash
-uv sync --python 3.12
-uv run ruff check src tests
-uv run pytest -v
-```
+## Documentation
+
+- [Architecture & Public Contract](docs/architecture.md)
+- [Product Positioning & Roadmap](docs/positioning.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing Guide](CONTRIBUTING.md)
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
