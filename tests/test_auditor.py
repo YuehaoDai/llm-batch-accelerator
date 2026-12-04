@@ -214,3 +214,87 @@ def test_batch_auditor_archive_sampling_enriches_model_filter() -> None:
     assert report.worst_batches[0].batch_id == "b_exp"
     assert len(report.archive_samples) == 1
     assert report.archive_samples[0].hidden_503_lines == 1
+
+
+def test_inspect_dirty_archive_text_handles_sampling_truncation_cleanly() -> None:
+    batch = RemoteBatchInfo(
+        batch_id="b_big",
+        status="cancelled",
+        endpoint="/v1/responses",
+        request_counts=BatchRequestCounts(total=5000, completed=4999, failed=0),
+    )
+    valid_line = json.dumps({"custom_id": "id-1", "response": {"body": {"model": "gpt-4o-mini"}}})
+    # Simulate 5MB cap slicing mid-line on the second JSON line
+    out_text = valid_line + '\n{"custom_id": "id-2", "partial": '
+
+    sample = inspect_dirty_archive_text(
+        batch,
+        output_text=out_text,
+        output_truncated=True,
+    )
+    assert sample.output_truncated is True
+    assert sample.output_lines == 1
+    assert sample.malformed_json_lines == 0
+    assert sample.stale_count_mismatch is False
+
+    # If error file ALSO has hidden 503 while failed==0, stale_count_mismatch MUST still trigger
+    sample_with_err = inspect_dirty_archive_text(
+        batch,
+        output_text=out_text,
+        error_text=json.dumps({"custom_id": "id-3", "response": {"status_code": 503}}) + "\n",
+        output_truncated=True,
+    )
+    assert sample_with_err.hidden_503_lines == 1
+    assert sample_with_err.stale_count_mismatch is True
+
+
+def test_audit_coverage_in_flight_radar_and_small_batch_opportunity() -> None:
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    now_ts = int(now.timestamp())
+    batches = [
+        # In-flight batch matching balanced ultra tier (>=120m old, >=98% complete)
+        RemoteBatchInfo(
+            batch_id="b_inflight_tail",
+            status="in_progress",
+            endpoint="/v1/responses",
+            created_at=now_ts - 3 * 3600,
+            request_counts=BatchRequestCounts(total=100, completed=99, failed=0),
+        ),
+        # High-completion cancelled batch
+        RemoteBatchInfo(
+            batch_id="b_cancelled_hi",
+            status="cancelled",
+            endpoint="/v1/responses",
+            created_at=now_ts - 4 * 3600,
+            cancelled_at=now_ts,
+            request_counts=BatchRequestCounts(total=5000, completed=4999, failed=0),
+        ),
+        # Small slow completed batch (<=25 reqs, >=1h)
+        RemoteBatchInfo(
+            batch_id="b_small_slow",
+            status="completed",
+            endpoint="/v1/responses",
+            created_at=now_ts - 4 * 3600,
+            completed_at=now_ts,
+            request_counts=BatchRequestCounts(total=11, completed=11, failed=0),
+        ),
+    ]
+
+    auditor = BatchAuditor(_FakeAdapter(batches, {}))
+    report = asyncio.run(
+        auditor.audit(
+            days=7,
+            limit=3,
+            now=now,
+        )
+    )
+    assert report.truncated_by_limit is True
+    assert report.fetch_limit == 3
+    assert report.actual_coverage_hours == pytest.approx(4.0)
+    assert report.in_flight_batches_count == 1
+    assert report.in_flight_high_completion_count == 1
+    assert report.in_flight_tail_cut_candidates == 1
+    assert report.cancelled_high_completion_count == 1
+    assert report.small_slow_batches_count == 1
+    assert report.small_slow_requests_count == 11
+    assert report.small_slow_avg_hours == pytest.approx(4.0)

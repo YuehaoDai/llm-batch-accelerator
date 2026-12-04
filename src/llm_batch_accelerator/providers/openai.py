@@ -301,9 +301,9 @@ class OpenAIAdapter:
         self,
         file_id: str,
         *,
-        max_bytes: int | None = DEFAULT_MAX_ARCHIVE_BYTES,
+        max_bytes: int | None = None,
     ) -> str:
-        """Stream file content up to max_bytes and decode as UTF-8 text."""
+        """Stream file content (optionally capped at max_bytes) and decode as UTF-8 text."""
         path = f"/files/{file_id}/content"
         url = f"{self.base_url}{path}"
 

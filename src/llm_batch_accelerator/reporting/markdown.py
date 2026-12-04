@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from llm_batch_accelerator.models.events import AuditReport
-
-
-def _fmt_hours(value: float | None) -> str:
-    return f"{value:.1f}h" if value is not None else "n/a"
-
-
-def _fmt_pct(ratio: float | None) -> str:
-    return f"{ratio * 100:.1f}%" if ratio is not None else "n/a"
+from llm_batch_accelerator.reporting._formatters import (
+    fmt_completion_pct,
+    fmt_coverage_window,
+    fmt_hours,
+    fmt_in_flight_radar,
+    fmt_pct,
+    fmt_sample_status_tuple,
+    fmt_small_batch_opportunity,
+)
 
 
 def render_audit_markdown(report: AuditReport) -> str:
@@ -20,7 +21,7 @@ def render_audit_markdown(report: AuditReport) -> str:
         f"# Batch Audit Report ({report.provider})",
         "",
         f"- **Generated at**: `{report.generated_at.isoformat()}`",
-        f"- **Lookback window**: Last {report.lookback_days} days",
+        f"- **Coverage**: {fmt_coverage_window(report)}",
         f"- **Batches analyzed**: {report.total_batches} ({report.total_requests:,} total requests)",
     ]
     if report.endpoint_filter:
@@ -28,6 +29,7 @@ def render_audit_markdown(report: AuditReport) -> str:
     if report.model_filter:
         lines.append(f"- **Model filter**: `{report.model_filter}`")
 
+    small_opp = fmt_small_batch_opportunity(report)
     lines.extend(
         [
             "",
@@ -36,12 +38,20 @@ def render_audit_markdown(report: AuditReport) -> str:
             "| Metric | Value |",
             "|---|---|",
             f"| Status Counts | {', '.join(f'`{k}`: {v}' for k, v in sorted(report.status_counts.items())) or 'none'} |",
-            f"| Turnaround P50 / P90 / P99 | {_fmt_hours(report.turnaround_p50_hours)} / {_fmt_hours(report.turnaround_p90_hours)} / {_fmt_hours(report.turnaround_p99_hours)} |",
-            f"| Expired Batches | {report.expired_batches_count} ({_fmt_pct(report.expired_rate)}) |",
-            f"| Expired Median Completion | {_fmt_pct(report.expired_median_completion_ratio)} |",
+            f"| Turnaround P50 / P90 / P99 | {fmt_hours(report.turnaround_p50_hours)} / {fmt_hours(report.turnaround_p90_hours)} / {fmt_hours(report.turnaround_p99_hours)} |",
+            f"| Expired Batches | {report.expired_batches_count} ({fmt_pct(report.expired_rate)}) |",
+            f"| Expired Median Completion | {fmt_pct(report.expired_median_completion_ratio)} |",
             f"| Expired >= 95% Complete | {report.expired_high_completion_count} |",
             f"| Slow Completed (>6h) | {report.slow_completed_batches_count} |",
             f"| Estimated Locked Wait | {report.estimated_locked_batch_hours:.1f} batch-hours |",
+            f"| In-Flight & Tail Radar | {fmt_in_flight_radar(report)} |",
+        ]
+    )
+    if small_opp is not None:
+        lines.append(f"| Small-Batch Sync Opportunity | {small_opp} |")
+
+    lines.extend(
+        [
             "",
             f"## Modeled Projection (`{proj.policy_name}` · Sync Budget `{proj.sync_budget_spec}`)",
             "",
@@ -66,9 +76,10 @@ def render_audit_markdown(report: AuditReport) -> str:
             ]
         )
         for b in report.worst_batches:
+            pct_str = fmt_completion_pct(b.completion_ratio, b.unfinished_requests)
             lines.append(
-                f"| `{b.batch_id}` | `{b.status}` | {_fmt_hours(b.duration_hours)} | "
-                f"{b.completed_requests}/{b.total_requests} ({_fmt_pct(b.completion_ratio)}) | "
+                f"| `{b.batch_id}` | `{b.status}` | {fmt_hours(b.duration_hours)} | "
+                f"{b.completed_requests}/{b.total_requests} ({pct_str}) | "
                 f"{b.unfinished_requests} | `{b.endpoint or '-'}` |"
             )
 
@@ -83,8 +94,9 @@ def render_audit_markdown(report: AuditReport) -> str:
             ]
         )
         for s in report.archive_samples:
+            out_str, err_str = fmt_sample_status_tuple(s)
             lines.append(
-                f"| `{s.batch_id}` | `{s.status}` | {s.output_lines} | {s.error_lines} | "
+                f"| `{s.batch_id}` | `{s.status}` | {out_str} | {err_str} | "
                 f"{s.hidden_503_lines} | {s.malformed_json_lines} | "
                 f"{'yes' if s.stale_count_mismatch else 'no'} |"
             )

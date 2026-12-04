@@ -296,25 +296,30 @@ def audit(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
-    if fmt == "json":
-        rendered = report.model_dump_json(indent=2) + "\n"
-    elif fmt == "markdown":
-        rendered = render_audit_markdown(report)
-    elif fmt == "html":
-        rendered = render_audit_html(report)
-    else:
-        rendered = render_audit_terminal(report, no_tui=no_tui)
-
     if out is not None:
+        if fmt == "json":
+            rendered = report.model_dump_json(indent=2) + "\n"
+        elif fmt == "markdown":
+            rendered = render_audit_markdown(report)
+        elif fmt == "html":
+            rendered = render_audit_html(report)
+        else:
+            rendered = render_audit_terminal(report, no_tui=no_tui)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(rendered, encoding="utf-8")
         typer.echo(f"Audit report written to {out}")
         return
 
-    if fmt == "table" and not no_tui:
-        Console().print(rendered, end="", markup=False, highlight=False)
+    if fmt == "json":
+        typer.echo(report.model_dump_json(indent=2))
+    elif fmt == "markdown":
+        typer.echo(render_audit_markdown(report), nl=False)
+    elif fmt == "html":
+        typer.echo(render_audit_html(report), nl=False)
+    elif no_tui:
+        typer.echo(render_audit_terminal(report, no_tui=True), nl=False)
     else:
-        typer.echo(rendered, nl=False)
+        render_audit_terminal(report, console=Console(), no_tui=False)
 
 
 @app.command()

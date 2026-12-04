@@ -84,6 +84,8 @@ class ArchiveInspectionSample(BaseModel):
     hidden_503_lines: int = 0
     malformed_json_lines: int = 0
     output_lines: int = 0
+    output_truncated: bool = False
+    error_truncated: bool = False
     stale_count_mismatch: bool = False
     detected_models: list[str] = Field(default_factory=list)
 
@@ -128,6 +130,9 @@ class AuditReport(BaseModel):
     generated_at: datetime
     lookback_days: int
     since_ts: int | None = None
+    fetch_limit: int | None = None
+    truncated_by_limit: bool = False
+    actual_coverage_hours: float | None = None
     endpoint_filter: str | None = None
     model_filter: str | None = None
 
@@ -148,6 +153,15 @@ class AuditReport(BaseModel):
     expired_high_completion_count: int = 0
     estimated_locked_batch_hours: float = 0.0
     slow_completed_batches_count: int = 0
+
+    in_flight_batches_count: int = 0
+    in_flight_high_completion_count: int = 0
+    in_flight_tail_cut_candidates: int = 0
+    cancelled_high_completion_count: int = 0
+
+    small_slow_batches_count: int = 0
+    small_slow_requests_count: int = 0
+    small_slow_avg_hours: float | None = None
 
     projection: AuditProjection
     archive_samples: list[ArchiveInspectionSample] = Field(default_factory=list)

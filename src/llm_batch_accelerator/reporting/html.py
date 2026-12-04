@@ -5,18 +5,19 @@ from __future__ import annotations
 import html
 
 from llm_batch_accelerator.models.events import AuditReport
+from llm_batch_accelerator.reporting._formatters import (
+    fmt_completion_pct,
+    fmt_coverage_window,
+    fmt_hours,
+    fmt_in_flight_radar,
+    fmt_pct,
+    fmt_sample_status_tuple,
+    fmt_small_batch_opportunity,
+)
 
 
 def _esc(value: object) -> str:
     return html.escape(str(value), quote=True)
-
-
-def _fmt_hours(value: float | None) -> str:
-    return f"{value:.1f}h" if value is not None else "n/a"
-
-
-def _fmt_pct(ratio: float | None) -> str:
-    return f"{ratio * 100:.1f}%" if ratio is not None else "n/a"
 
 
 def render_audit_html(report: AuditReport) -> str:
@@ -32,8 +33,9 @@ def render_audit_html(report: AuditReport) -> str:
             "<tr>"
             f"<td><code>{_esc(b.batch_id)}</code></td>"
             f"<td>{_esc(b.status)}</td>"
-            f"<td class='num'>{_esc(_fmt_hours(b.duration_hours))}</td>"
-            f"<td class='num'>{b.completed_requests}/{b.total_requests} ({_esc(_fmt_pct(b.completion_ratio))})</td>"
+            f"<td class='num'>{_esc(fmt_hours(b.duration_hours))}</td>"
+            f"<td class='num'>{b.completed_requests}/{b.total_requests} "
+            f"({_esc(fmt_completion_pct(b.completion_ratio, b.unfinished_requests))})</td>"
             f"<td class='num'>{b.unfinished_requests}</td>"
             f"<td><code>{_esc(b.endpoint or '-')}</code></td>"
             "</tr>"
@@ -43,20 +45,21 @@ def render_audit_html(report: AuditReport) -> str:
 
     sample_section = ""
     if report.archive_samples:
-        sample_rows = "\n".join(
-            (
+        rows_list: list[str] = []
+        for s in report.archive_samples:
+            out_str, err_str = fmt_sample_status_tuple(s)
+            rows_list.append(
                 "<tr>"
                 f"<td><code>{_esc(s.batch_id)}</code></td>"
                 f"<td>{_esc(s.status)}</td>"
-                f"<td class='num'>{s.output_lines}</td>"
-                f"<td class='num'>{s.error_lines}</td>"
+                f"<td class='num'>{_esc(out_str)}</td>"
+                f"<td class='num'>{_esc(err_str)}</td>"
                 f"<td class='num'>{s.hidden_503_lines}</td>"
                 f"<td class='num'>{s.malformed_json_lines}</td>"
                 f"<td>{'Yes' if s.stale_count_mismatch else 'No'}</td>"
                 "</tr>"
             )
-            for s in report.archive_samples
-        )
+        sample_rows = "\n".join(rows_list)
         sample_section = f"""
         <section>
           <h2>Sampled Archive Inspection</h2>
@@ -83,6 +86,13 @@ def render_audit_html(report: AuditReport) -> str:
     if report.model_filter:
         filter_parts.append(f"Model: <code>{_esc(report.model_filter)}</code>")
     filter_html = f"<p class='meta'>{' · '.join(filter_parts)}</p>" if filter_parts else ""
+
+    small_opp = fmt_small_batch_opportunity(report)
+    small_opp_html = (
+        f"<p><strong>Small-Batch Sync Opportunity:</strong> {_esc(small_opp)}</p>"
+        if small_opp is not None
+        else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -133,7 +143,7 @@ def render_audit_html(report: AuditReport) -> str:
   <main>
     <h1>Batch Audit Report · {_esc(report.provider.upper())}</h1>
     <p class="meta">
-      Last {report.lookback_days} days · Generated {_esc(report.generated_at.isoformat())} ·
+      {_esc(fmt_coverage_window(report))} · Generated {_esc(report.generated_at.isoformat())} ·
       {report.total_batches} batches · {report.total_requests:,} requests
     </p>
     {filter_html}
@@ -142,17 +152,17 @@ def render_audit_html(report: AuditReport) -> str:
     <div class="grid">
       <div class="card">
         <div class="label">Expired Rate</div>
-        <div class="value">{_esc(_fmt_pct(report.expired_rate))}</div>
+        <div class="value">{_esc(fmt_pct(report.expired_rate))}</div>
         <div class="meta">{report.expired_batches_count} / {report.total_batches} batches</div>
       </div>
       <div class="card">
         <div class="label">Expired Median Completion</div>
-        <div class="value">{_esc(_fmt_pct(report.expired_median_completion_ratio))}</div>
+        <div class="value">{_esc(fmt_pct(report.expired_median_completion_ratio))}</div>
         <div class="meta">&gt;=95% at expiry: {report.expired_high_completion_count}</div>
       </div>
       <div class="card">
         <div class="label">Turnaround P50 / P90</div>
-        <div class="value">{_esc(_fmt_hours(report.turnaround_p50_hours))} / {_esc(_fmt_hours(report.turnaround_p90_hours))}</div>
+        <div class="value">{_esc(fmt_hours(report.turnaround_p50_hours))} / {_esc(fmt_hours(report.turnaround_p90_hours))}</div>
         <div class="meta">Locked wait: ~{report.estimated_locked_batch_hours:.1f}h</div>
       </div>
       <div class="card">
@@ -163,7 +173,9 @@ def render_audit_html(report: AuditReport) -> str:
     </div>
 
     <section>
-      <h2>Modeled Tail-Cut &amp; Sync Impact</h2>
+      <h2>In-Flight Radar &amp; Modeled Impact</h2>
+      <p><strong>In-Flight &amp; Tail Radar:</strong> {_esc(fmt_in_flight_radar(report))}</p>
+      {small_opp_html}
       <p>
         Avoidable expired batches: <strong>{proj.expired_batches_avoidable} / {proj.total_expired_batches}</strong> ·
         Hours saved: <strong>{proj.estimated_straggler_hours_saved_low:.1f}h – {proj.estimated_straggler_hours_saved_high:.1f}h</strong> ·

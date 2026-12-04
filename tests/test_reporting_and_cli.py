@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -144,3 +145,60 @@ def test_cli_audit_json_and_out_file(
     no_tui_res = runner.invoke(app, ["audit", "--no-tui"])
     assert no_tui_res.exit_code == 0
     assert "Batch Audit (openai)" in no_tui_res.stdout
+
+
+def test_renderers_never_round_incomplete_batch_to_100_percent_and_show_radar() -> None:
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    now_ts = int(now.timestamp())
+    batches = [
+        RemoteBatchInfo(
+            batch_id="b_4999_of_5000",
+            status="cancelled",
+            endpoint="/v1/responses",
+            created_at=now_ts - 4 * 3600,
+            cancelled_at=now_ts,
+            request_counts=BatchRequestCounts(total=5000, completed=4999, failed=0),
+        ),
+        RemoteBatchInfo(
+            batch_id="b_small_slow",
+            status="completed",
+            endpoint="/v1/responses",
+            created_at=now_ts - 4 * 3600,
+            completed_at=now_ts,
+            request_counts=BatchRequestCounts(total=10, completed=10, failed=0),
+        ),
+    ]
+    samples = [
+        ArchiveInspectionSample(
+            batch_id="b_4999_of_5000",
+            status="cancelled",
+            output_lines=351,
+            output_truncated=True,
+            error_lines=1,
+            hidden_503_lines=1,
+            malformed_json_lines=0,
+            stale_count_mismatch=True,
+        )
+    ]
+    report = compute_audit_report(
+        batches,
+        lookback_days=7,
+        fetch_limit=200,
+        truncated_by_limit=True,
+        archive_samples=samples,
+        generated_at=now,
+    )
+
+    plain = render_audit_terminal(report, no_tui=True)
+    rich_out = render_audit_terminal(report, no_tui=False)
+    md = render_audit_markdown(report)
+    html_out = render_audit_html(report)
+
+    for text in (plain, rich_out, md, html_out):
+        normalized = " ".join(html.unescape(text).split())
+        assert "4999/5000 (99.98%)" in normalized
+        assert "4999/5000 (100.0%)" not in normalized
+        assert "capped by --limit 200" in normalized
+        assert "351+ (5MB cap)" in normalized
+        assert "cancelled >=95%: 1" in normalized
+        assert "waited avg 4.0h" in normalized

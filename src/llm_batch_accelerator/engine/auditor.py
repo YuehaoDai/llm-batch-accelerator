@@ -17,6 +17,7 @@ from llm_batch_accelerator.models.events import (
 )
 from llm_batch_accelerator.models.policies import SyncBudget, TailCutPolicy
 from llm_batch_accelerator.providers.base import ProviderBatchAdapter, ProviderError
+from llm_batch_accelerator.providers.openai import DEFAULT_MAX_ARCHIVE_BYTES
 
 _HIDDEN_503_MARKERS = ("503", "overloaded", "server_error", "service_unavailable")
 
@@ -76,11 +77,22 @@ def _extract_model_from_output(record: dict[str, Any]) -> str | None:
     return None
 
 
+def _drop_partial_trailing_line(text: str) -> str:
+    """Drop an incomplete trailing line created when a download hit max_bytes."""
+    if not text or text.endswith("\n"):
+        return text
+    if "\n" not in text:
+        return ""
+    return text.rsplit("\n", 1)[0]
+
+
 def inspect_dirty_archive_text(
     batch: RemoteBatchInfo,
     *,
     error_text: str = "",
     output_text: str = "",
+    output_truncated: bool = False,
+    error_truncated: bool = False,
 ) -> ArchiveInspectionSample:
     """Inspect downloaded error/output JSONL text for dirty-archive anomalies."""
     error_lines = 0
@@ -90,7 +102,10 @@ def inspect_dirty_archive_text(
     detected_models: list[str] = []
     seen_models: set[str] = set()
 
-    for raw_line in error_text.splitlines():
+    parsed_error_text = _drop_partial_trailing_line(error_text) if error_truncated else error_text
+    parsed_output_text = _drop_partial_trailing_line(output_text) if output_truncated else output_text
+
+    for raw_line in parsed_error_text.splitlines():
         line = raw_line.strip()
         if not line:
             continue
@@ -106,7 +121,7 @@ def inspect_dirty_archive_text(
         if _is_hidden_503_record(parsed):
             hidden_503_lines += 1
 
-    for raw_line in output_text.splitlines():
+    for raw_line in parsed_output_text.splitlines():
         line = raw_line.strip()
         if not line:
             continue
@@ -125,13 +140,23 @@ def inspect_dirty_archive_text(
             detected_models.append(model)
 
     stale_count_mismatch = False
-    if output_text.strip() and output_lines != batch.request_counts.completed:
-        stale_count_mismatch = True
-    if error_text.strip() and (
-        error_lines != batch.request_counts.failed
-        or (hidden_503_lines > 0 and batch.request_counts.failed == 0)
-    ):
-        stale_count_mismatch = True
+    if parsed_output_text.strip():
+        if output_truncated:
+            if output_lines > batch.request_counts.completed:
+                stale_count_mismatch = True
+        elif output_lines != batch.request_counts.completed:
+            stale_count_mismatch = True
+
+    if parsed_error_text.strip():
+        if error_truncated:
+            if error_lines > batch.request_counts.failed or (
+                hidden_503_lines > 0 and batch.request_counts.failed == 0
+            ):
+                stale_count_mismatch = True
+        elif error_lines != batch.request_counts.failed or (
+            hidden_503_lines > 0 and batch.request_counts.failed == 0
+        ):
+            stale_count_mismatch = True
 
     return ArchiveInspectionSample(
         batch_id=batch.batch_id,
@@ -140,6 +165,8 @@ def inspect_dirty_archive_text(
         hidden_503_lines=hidden_503_lines,
         malformed_json_lines=malformed_json_lines,
         output_lines=output_lines,
+        output_truncated=output_truncated,
+        error_truncated=error_truncated,
         stale_count_mismatch=stale_count_mismatch,
         detected_models=detected_models,
     )
@@ -161,6 +188,8 @@ def compute_audit_report(
     provider: str = "openai",
     lookback_days: int = 30,
     since_ts: int | None = None,
+    fetch_limit: int | None = None,
+    truncated_by_limit: bool = False,
     endpoint_filter: str | None = None,
     model_filter: str | None = None,
     policy: TailCutPolicy | None = None,
@@ -188,7 +217,15 @@ def compute_audit_report(
     turnaround_hours: list[float] = []
     expired_batches: list[RemoteBatchInfo] = []
     slow_completed_count = 0
+    in_flight_batches_count = 0
+    in_flight_high_completion_count = 0
+    in_flight_tail_cut_candidates = 0
+    cancelled_high_completion_count = 0
+    small_slow_durations: list[float] = []
+    small_slow_requests_count = 0
+    oldest_created_at: int | None = None
 
+    now_ts = now.timestamp()
     for batch in filtered:
         status_counts[batch.status] = status_counts.get(batch.status, 0) + 1
         total_requests += batch.request_counts.total
@@ -196,14 +233,62 @@ def compute_audit_report(
         failed_requests += batch.request_counts.failed
         unfinished_requests += batch.request_counts.unfinished
 
+        if batch.created_at is not None and (
+            oldest_created_at is None or batch.created_at < oldest_created_at
+        ):
+            oldest_created_at = batch.created_at
+
         dur_sec = batch.duration_seconds
         dur_h = dur_sec / 3600.0 if dur_sec is not None else None
         if batch.status in {"completed", "expired"} and dur_h is not None:
             turnaround_hours.append(dur_h)
-        if batch.status == "completed" and dur_h is not None and dur_h > 6.0:
-            slow_completed_count += 1
+        if batch.status == "completed" and dur_h is not None:
+            if dur_h > 6.0:
+                slow_completed_count += 1
+            if 0 < batch.request_counts.total <= 25 and dur_h >= 1.0:
+                small_slow_durations.append(dur_h)
+                small_slow_requests_count += batch.request_counts.total
         if batch.status == "expired":
             expired_batches.append(batch)
+        if batch.status == "cancelled" and (
+            batch.request_counts.total > 0
+            and batch.request_counts.unfinished > 0
+            and batch.request_counts.completion_ratio >= 0.95
+        ):
+            cancelled_high_completion_count += 1
+        if batch.status in {"validating", "in_progress", "finalizing", "cancelling"}:
+            in_flight_batches_count += 1
+            if (
+                batch.status in {"in_progress", "finalizing"}
+                and batch.request_counts.total > 0
+                and batch.request_counts.unfinished > 0
+            ):
+                ratio = batch.request_counts.completion_ratio
+                if ratio >= 0.95:
+                    in_flight_high_completion_count += 1
+                if (
+                    active_policy.mode != "off"
+                    and active_policy.tiers
+                    and batch.created_at is not None
+                ):
+                    age_minutes = max((now_ts - batch.created_at) / 60.0, 0.0)
+                    if any(
+                        age_minutes >= tier.min_age_minutes
+                        and ratio >= tier.min_completion_ratio
+                        for tier in active_policy.tiers
+                    ):
+                        in_flight_tail_cut_candidates += 1
+
+    actual_coverage_hours = (
+        round(max((now_ts - oldest_created_at) / 3600.0, 0.0), 2)
+        if oldest_created_at is not None
+        else None
+    )
+    small_slow_avg_hours = (
+        round(sum(small_slow_durations) / len(small_slow_durations), 2)
+        if small_slow_durations
+        else None
+    )
 
     turnaround_hours.sort()
     p50 = _percentile(turnaround_hours, 0.50)
@@ -349,6 +434,9 @@ def compute_audit_report(
         generated_at=now,
         lookback_days=lookback_days,
         since_ts=since_ts,
+        fetch_limit=fetch_limit,
+        truncated_by_limit=truncated_by_limit,
+        actual_coverage_hours=actual_coverage_hours,
         endpoint_filter=endpoint_filter,
         model_filter=model_filter,
         total_batches=total_batches,
@@ -368,6 +456,13 @@ def compute_audit_report(
         expired_high_completion_count=expired_high_completion,
         estimated_locked_batch_hours=round(estimated_locked_hours, 2),
         slow_completed_batches_count=slow_completed_count,
+        in_flight_batches_count=in_flight_batches_count,
+        in_flight_high_completion_count=in_flight_high_completion_count,
+        in_flight_tail_cut_candidates=in_flight_tail_cut_candidates,
+        cancelled_high_completion_count=cancelled_high_completion_count,
+        small_slow_batches_count=len(small_slow_durations),
+        small_slow_requests_count=small_slow_requests_count,
+        small_slow_avg_hours=small_slow_avg_hours,
         projection=projection,
         archive_samples=list(archive_samples or []),
         worst_batches=worst_summaries,
@@ -391,6 +486,7 @@ class BatchAuditor:
         policy: TailCutPolicy | None = None,
         sync_budget: SyncBudget | None = None,
         inspect_archives: int = 0,
+        sample_max_bytes: int = DEFAULT_MAX_ARCHIVE_BYTES,
         now: datetime | None = None,
     ) -> AuditReport:
         """Fetch recent batches, optionally sample dirty archives, and return an AuditReport."""
@@ -400,6 +496,14 @@ class BatchAuditor:
             resolved_since = int((current_time - timedelta(days=days)).timestamp())
 
         batches = await self.adapter.list_batches(limit=limit, since_ts=resolved_since)
+        oldest_ts = min(
+            (b.created_at for b in batches if b.created_at is not None),
+            default=None,
+        )
+        truncated_by_limit = bool(
+            len(batches) >= limit
+            and (resolved_since is None or (oldest_ts is not None and oldest_ts > resolved_since))
+        )
 
         samples: list[ArchiveInspectionSample] = []
         if inspect_archives > 0 and batches:
@@ -424,22 +528,28 @@ class BatchAuditor:
                 if candidate.error_file_id:
                     try:
                         err_text = await self.adapter.download_file_text(
-                            candidate.error_file_id
+                            candidate.error_file_id,
+                            max_bytes=sample_max_bytes,
                         )
                     except ProviderError:
                         err_text = ""
                 if candidate.output_file_id:
                     try:
                         out_text = await self.adapter.download_file_text(
-                            candidate.output_file_id
+                            candidate.output_file_id,
+                            max_bytes=sample_max_bytes,
                         )
                     except ProviderError:
                         out_text = ""
 
+                err_truncated = bool(err_text) and len(err_text.encode("utf-8")) >= sample_max_bytes
+                out_truncated = bool(out_text) and len(out_text.encode("utf-8")) >= sample_max_bytes
                 sample = inspect_dirty_archive_text(
                     candidate,
                     error_text=err_text,
                     output_text=out_text,
+                    output_truncated=out_truncated,
+                    error_truncated=err_truncated,
                 )
                 samples.append(sample)
                 if sample.detected_models and candidate.model is None:
@@ -450,6 +560,8 @@ class BatchAuditor:
             provider=self.adapter.provider_name,
             lookback_days=days,
             since_ts=resolved_since,
+            fetch_limit=limit,
+            truncated_by_limit=truncated_by_limit,
             endpoint_filter=endpoint_filter,
             model_filter=model_filter,
             policy=policy,

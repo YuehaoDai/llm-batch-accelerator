@@ -193,4 +193,7 @@ def test_download_file_text_respects_max_bytes() -> None:
             assert len(text.encode("utf-8")) <= 120
             assert "req-1" in text
 
+            full_text = await adapter.download_file_text("file_123")
+            assert len(full_text.encode("utf-8")) == len(payload)
+
     asyncio.run(scenario())
